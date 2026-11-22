@@ -6,7 +6,7 @@ const envConfig = {
     mongoUri: process.env.MONGO_URI,
     imagekitPrivateKey: process.env.IMAGEKIT_PRIVATE_KEY,
     jwtSecret: process.env.JWT_SECRET,
-    frontendUrl: process.env.FRONTEND_URL
+    frontendUrl: process.env.FRONTEND_URL,
 }
 
 export default envConfig;

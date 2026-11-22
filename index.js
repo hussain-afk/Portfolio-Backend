@@ -8,9 +8,20 @@ import cors from 'cors';
 const app = express();
 const PORT = envConfig.port;
 
+const allowedOrigins = [
+  envConfig.frontendUrl,
+  "https://muhammadhussainmemon.vercel.app",
+].filter(Boolean).flatMap((value) => value.split(",").map((origin) => origin.trim()));
+
 app.use(cors({
-  origin: envConfig.frontendUrl,
-  credentials: true
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.includes(origin)) {
+      callback(null, true);
+      return;
+    }
+    callback(new Error("Origin not allowed"));
+  },
+  credentials: true,
 }));
 
 app.use(express.json());

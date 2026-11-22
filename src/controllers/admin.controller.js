@@ -7,6 +7,7 @@ import Certificate from '../models/certificate.model.js';
 import Message from '../models/message.model.js';
 import InWorkingProject from '../models/inWorkingProject.model.js';
 import Hero from '../models/hero.model.js';
+import PortfolioSections from '../models/portfolioSections.model.js';
 
 // Helper function to safely parse arrays from FormData
 const parseArrayInput = (input) => {
@@ -305,6 +306,53 @@ export const getHeroSection = async (req, res) => {
         return res.status(200).json(hero);
     } catch (error) {
         console.error('Error fetching hero section:', error);
+        return res.status(500).json({ message: 'Internal server error' });
+    }
+};
+
+export const getPortfolioSections = async (req, res) => {
+    try {
+        const sections = await PortfolioSections.findOne().sort({ _id: -1 });
+        return res.status(200).json(sections || {
+            experiences: [],
+            services: [],
+            testimonials: [],
+            faqs: [],
+        });
+    } catch (error) {
+        console.error('Error fetching portfolio sections:', error);
+        return res.status(500).json({ message: 'Internal server error' });
+    }
+};
+
+export const updatePortfolioSections = async (req, res) => {
+    try {
+        const { experiences = [], services = [], testimonials = [], faqs = [] } = req.body;
+
+        if (![experiences, services, testimonials, faqs].every(Array.isArray)) {
+            return res.status(400).json({ message: 'All portfolio sections must be arrays' });
+        }
+
+        const validExperiences = experiences.every((item) =>
+            item?.period?.trim() && item?.role?.trim() && item?.company?.trim() && item?.description?.trim());
+        const validServices = services.every((item) => item?.title?.trim() && item?.description?.trim());
+        const validTestimonials = testimonials.every((item) => item?.name?.trim() && item?.role?.trim() && item?.quote?.trim());
+        const validFaqs = faqs.every((item) => item?.question?.trim() && item?.answer?.trim());
+
+        if (!validExperiences || !validServices || !validTestimonials || !validFaqs) {
+            return res.status(400).json({ message: 'Please complete every portfolio section item' });
+        }
+
+        const sections = await PortfolioSections.findOneAndUpdate({}, {
+            experiences,
+            services,
+            testimonials,
+            faqs,
+        }, { new: true, upsert: true, setDefaultsOnInsert: true });
+
+        return res.status(200).json(sections);
+    } catch (error) {
+        console.error('Error updating portfolio sections:', error);
         return res.status(500).json({ message: 'Internal server error' });
     }
 };
