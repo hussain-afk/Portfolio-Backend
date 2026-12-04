@@ -18,17 +18,17 @@ const projectSchema = new mongoose.Schema({
     },
     tech: {
         type: [String],
-        required: true,
+        default: [],
     },
     liveUrl: {
         type: String,
-        required: true,
+        default: "",
     },
     githubUrl: {
         type: String,
-        required: true,
+        default: "",
     },
-});
+}, { timestamps: true });
 
 const Project = mongoose.model('Project', projectSchema);
 export default Project;

@@ -14,15 +14,15 @@ const inWorkingProjectSchema = new mongoose.Schema({
     },
     tech: {
         type: [String],
-        required: true,
+        default: [],
     },
     liveUrl: {
         type: String,
-        required: true,
+        default: "",
     },
     githubUrl: {
         type: String,
-        required: true,
+        default: "",
     }
 }, { timestamps: true });
 

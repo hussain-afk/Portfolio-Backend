@@ -1,4 +1,5 @@
 import bcrypt from 'bcrypt';
+import mongoose from 'mongoose';
 import Admin from '../models/admin.model.js';
 import Project from '../models/project.model.js';
 import UploadImage from '../services/uploadImage.service.js';
@@ -90,7 +91,7 @@ export const addProject = async (req, res) => {
 
         // Validation check
         if (!title || !category || !description) {
-            return res.status(400).json({ message: 'Title, category, description, and image are required' });
+            return res.status(400).json({ message: 'Title, category and description are required' });
         }
         let uploadedImage = "";
         // Upload image to cloud storage
@@ -107,8 +108,8 @@ export const addProject = async (req, res) => {
             description: description.trim(),
             image: uploadedImage,
             tech: parsedTech,
-            liveUrl: liveUrl || null,
-            githubUrl: githubUrl || null
+            liveUrl: liveUrl?.trim() || "",
+            githubUrl: githubUrl?.trim() || ""
         });
 
         return res.status(201).json({
@@ -128,8 +129,8 @@ export const addInWorkingProject = async (req, res) => {
     const { title, description, tech, liveUrl, githubUrl } = req.body;
     try {
         const image = req.file;
-        if (!title || !description || !tech || !liveUrl || !githubUrl) {
-            return res.status(400).json({ message: 'All fields are required' });
+        if (!title?.trim() || !description?.trim() || !tech?.trim()) {
+            return res.status(400).json({ message: 'Title, description and tech are required' });
         }
         let uploadedImage = "";
         if (image) {
@@ -141,8 +142,8 @@ export const addInWorkingProject = async (req, res) => {
             description: description.trim(),
             image: uploadedImage,
             tech: parsedTech,
-            liveUrl: liveUrl || null,
-            githubUrl: githubUrl || null
+            liveUrl: liveUrl?.trim() || "",
+            githubUrl: githubUrl?.trim() || ""
         });
         return res.status(201).json(newInWorkingProject);
     } catch (error) {
@@ -205,9 +206,24 @@ export const addCertificate = async (req, res) => {
 // ==========================================
 export const addMessage = async (req, res) => {
     try {
-        const { name, subject, email, message } = req.body;
+        const { name, subject, email, message, company } = req.body;
+
+        // Honeypot field: real visitors never fill this hidden input, bots usually do.
+        if (company?.trim()) {
+            return res.status(201).json({ message: 'Message sent successfully' });
+        }
+
         if (!name?.trim() || !subject?.trim() || !email?.trim() || !message?.trim()) {
             return res.status(400).json({ message: 'Name, subject, email and message are required' });
+        }
+
+        const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        if (!emailPattern.test(email.trim())) {
+            return res.status(400).json({ message: 'Please enter a valid email address' });
+        }
+
+        if (name.trim().length > 80 || subject.trim().length > 140 || message.trim().length > 5000) {
+            return res.status(400).json({ message: 'Please keep your name, subject and message a little shorter.' });
         }
 
         const newMessage = await Message.create({
@@ -218,8 +234,8 @@ export const addMessage = async (req, res) => {
         });
 
         return res.status(201).json({
-            message: 'Message added successfully',
-            message: newMessage
+            message: 'Message sent successfully',
+            data: newMessage
         })
     } catch (error) {
         console.error('Error adding message:', error);
@@ -243,7 +259,7 @@ export const getAllMessages = async (req, res) => {
 // ==========================================
 export const getAllProjects = async (req, res) => {
     try {
-        const projects = await Project.find();
+        const projects = await Project.find().sort({ createdAt: -1 });
         return res.status(200).json(projects);
     } catch (error) {
         console.error('Error fetching projects:', error);
@@ -256,7 +272,7 @@ export const getAllProjects = async (req, res) => {
 
 export const getAllInWorkingProjects = async (req, res) => {
     try {
-        const inWorkingProjects = await InWorkingProject.find();
+        const inWorkingProjects = await InWorkingProject.find().sort({ createdAt: -1 });
         return res.status(200).json(inWorkingProjects);
     } catch (error) {
         console.error('Error fetching in working projects:', error);
@@ -353,6 +369,291 @@ export const updatePortfolioSections = async (req, res) => {
         return res.status(200).json(sections);
     } catch (error) {
         console.error('Error updating portfolio sections:', error);
+        return res.status(500).json({ message: 'Internal server error' });
+    }
+};
+
+// ==========================================
+// LOGOUT
+// ==========================================
+export const adminLogout = async (req, res) => {
+    try {
+        res.clearCookie('token', {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+            path: '/',
+        });
+        return res.status(200).json({ message: 'Logged out successfully' });
+    } catch (error) {
+        console.error('Error during logout:', error);
+        return res.status(500).json({ message: 'Internal server error' });
+    }
+};
+
+// ==========================================
+// DASHBOARD STATS
+// ==========================================
+export const getAdminStats = async (req, res) => {
+    try {
+        const [projects, certificates, inWorkingProjects, messages, unreadMessages] = await Promise.all([
+            Project.countDocuments(),
+            Certificate.countDocuments(),
+            InWorkingProject.countDocuments(),
+            Message.countDocuments(),
+            Message.countDocuments({ read: { $ne: true } }),
+        ]);
+
+        return res.status(200).json({
+            projects,
+            certificates,
+            inWorkingProjects,
+            messages,
+            unreadMessages,
+        });
+    } catch (error) {
+        console.error('Error fetching dashboard stats:', error);
+        return res.status(500).json({ message: 'Internal server error' });
+    }
+};
+
+// ==========================================
+// UPDATE / DELETE PROJECT
+// ==========================================
+export const updateProject = async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id)) {
+            return res.status(400).json({ message: 'Invalid project id' });
+        }
+
+        const project = await Project.findById(req.params.id);
+        if (!project) {
+            return res.status(404).json({ message: 'Project not found' });
+        }
+
+        const { title, category, description, tech, liveUrl, githubUrl } = req.body;
+
+        if (title !== undefined) {
+            if (!title.trim()) return res.status(400).json({ message: 'Title cannot be empty' });
+            project.title = title.trim();
+        }
+        if (category !== undefined) {
+            if (!category.trim()) return res.status(400).json({ message: 'Category cannot be empty' });
+            project.category = category.trim();
+        }
+        if (description !== undefined) {
+            if (!description.trim()) return res.status(400).json({ message: 'Description cannot be empty' });
+            project.description = description.trim();
+        }
+        if (tech !== undefined) project.tech = parseArrayInput(tech);
+        if (liveUrl !== undefined) project.liveUrl = liveUrl?.trim() || "";
+        if (githubUrl !== undefined) project.githubUrl = githubUrl?.trim() || "";
+        if (req.file) project.image = await UploadImage(req.file);
+
+        await project.save();
+
+        return res.status(200).json({
+            message: 'Project updated successfully',
+            project,
+        });
+    } catch (error) {
+        console.error('Error updating project:', error);
+        return res.status(500).json({ message: 'Internal server error' });
+    }
+};
+
+export const deleteProject = async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id)) {
+            return res.status(400).json({ message: 'Invalid project id' });
+        }
+
+        const project = await Project.findByIdAndDelete(req.params.id);
+        if (!project) {
+            return res.status(404).json({ message: 'Project not found' });
+        }
+
+        return res.status(200).json({ message: 'Project deleted successfully' });
+    } catch (error) {
+        console.error('Error deleting project:', error);
+        return res.status(500).json({ message: 'Internal server error' });
+    }
+};
+
+// ==========================================
+// UPDATE / DELETE IN-WORKING PROJECT
+// ==========================================
+export const updateInWorkingProject = async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id)) {
+            return res.status(400).json({ message: 'Invalid project id' });
+        }
+
+        const project = await InWorkingProject.findById(req.params.id);
+        if (!project) {
+            return res.status(404).json({ message: 'In-working project not found' });
+        }
+
+        const { title, description, tech, liveUrl, githubUrl } = req.body;
+
+        if (title !== undefined) {
+            if (!title.trim()) return res.status(400).json({ message: 'Title cannot be empty' });
+            project.title = title.trim();
+        }
+        if (description !== undefined) {
+            if (!description.trim()) return res.status(400).json({ message: 'Description cannot be empty' });
+            project.description = description.trim();
+        }
+        if (tech !== undefined) project.tech = parseArrayInput(tech);
+        if (liveUrl !== undefined) project.liveUrl = liveUrl?.trim() || "";
+        if (githubUrl !== undefined) project.githubUrl = githubUrl?.trim() || "";
+        if (req.file) project.image = await UploadImage(req.file);
+
+        await project.save();
+
+        return res.status(200).json({
+            message: 'In-working project updated successfully',
+            project,
+        });
+    } catch (error) {
+        console.error('Error updating in-working project:', error);
+        return res.status(500).json({ message: 'Internal server error' });
+    }
+};
+
+export const deleteInWorkingProject = async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id)) {
+            return res.status(400).json({ message: 'Invalid project id' });
+        }
+
+        const project = await InWorkingProject.findByIdAndDelete(req.params.id);
+        if (!project) {
+            return res.status(404).json({ message: 'In-working project not found' });
+        }
+
+        return res.status(200).json({ message: 'In-working project deleted successfully' });
+    } catch (error) {
+        console.error('Error deleting in-working project:', error);
+        return res.status(500).json({ message: 'Internal server error' });
+    }
+};
+
+// ==========================================
+// UPDATE / DELETE CERTIFICATE
+// ==========================================
+export const updateCertificate = async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id)) {
+            return res.status(400).json({ message: 'Invalid certificate id' });
+        }
+
+        const certificate = await Certificate.findById(req.params.id);
+        if (!certificate) {
+            return res.status(404).json({ message: 'Certificate not found' });
+        }
+
+        const { title, issuer, date, expires, credentialId, credentialUrl, skills, logo } = req.body;
+
+        // Supports both shapes:
+        //   upload.fields(...) -> { images: [file], logo: [file] }
+        //   upload.array('images', 2) -> [file, file]
+        const fileBag = req.files;
+        const imageFile = Array.isArray(fileBag) ? fileBag[0] : fileBag?.images?.[0];
+        const logoFile = Array.isArray(fileBag) ? fileBag[1] : fileBag?.logo?.[0];
+
+        if (title !== undefined) {
+            if (!title.trim()) return res.status(400).json({ message: 'Title cannot be empty' });
+            certificate.title = title.trim();
+        }
+        if (issuer !== undefined) {
+            if (!issuer.trim()) return res.status(400).json({ message: 'Issuer cannot be empty' });
+            certificate.issuer = issuer.trim();
+        }
+        if (date !== undefined) certificate.date = date?.trim() || certificate.date;
+        if (expires !== undefined) certificate.expires = expires?.trim() || null;
+        if (credentialId !== undefined) certificate.credentialId = credentialId?.trim() || null;
+        if (credentialUrl !== undefined) certificate.credentialUrl = credentialUrl?.trim() || null;
+        if (skills !== undefined) certificate.skills = parseArrayInput(skills);
+
+        if (imageFile) {
+            certificate.image = await UploadImage(imageFile);
+        }
+        if (logoFile) {
+            certificate.logo = await UploadImage(logoFile);
+        } else if (logo !== undefined && logo.trim()) {
+            certificate.logo = logo.trim();
+        }
+
+        await certificate.save();
+
+        return res.status(200).json({
+            message: 'Certificate updated successfully',
+            certificate,
+        });
+    } catch (error) {
+        console.error('Error updating certificate:', error);
+        return res.status(500).json({ message: 'Internal server error' });
+    }
+};
+
+export const deleteCertificate = async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id)) {
+            return res.status(400).json({ message: 'Invalid certificate id' });
+        }
+
+        const certificate = await Certificate.findByIdAndDelete(req.params.id);
+        if (!certificate) {
+            return res.status(404).json({ message: 'Certificate not found' });
+        }
+
+        return res.status(200).json({ message: 'Certificate deleted successfully' });
+    } catch (error) {
+        console.error('Error deleting certificate:', error);
+        return res.status(500).json({ message: 'Internal server error' });
+    }
+};
+
+// ==========================================
+// MESSAGE ACTIONS
+// ==========================================
+export const markMessageRead = async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id)) {
+            return res.status(400).json({ message: 'Invalid message id' });
+        }
+
+        const message = await Message.findById(req.params.id);
+        if (!message) {
+            return res.status(404).json({ message: 'Message not found' });
+        }
+
+        const { read } = req.body;
+        message.read = typeof read === 'boolean' ? read : !message.read;
+        await message.save();
+
+        return res.status(200).json({ message: 'Message updated successfully', data: message });
+    } catch (error) {
+        console.error('Error updating message:', error);
+        return res.status(500).json({ message: 'Internal server error' });
+    }
+};
+
+export const deleteMessage = async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id)) {
+            return res.status(400).json({ message: 'Invalid message id' });
+        }
+
+        const message = await Message.findByIdAndDelete(req.params.id);
+        if (!message) {
+            return res.status(404).json({ message: 'Message not found' });
+        }
+
+        return res.status(200).json({ message: 'Message deleted successfully' });
+    } catch (error) {
+        console.error('Error deleting message:', error);
         return res.status(500).json({ message: 'Internal server error' });
     }
 };
